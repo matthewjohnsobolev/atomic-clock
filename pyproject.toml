@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "atomic-clock"
+dynamic = ["version"]
+description = "Minimal high-precision NTPv4 terminal clock"
+readme = "README.md"
+license = {file = "LICENSE"}
+authors = [{name = "Matthew John Sobolev"}]
+requires-python = ">=3.9"
+dependencies = []
+
+[project.urls]
+Repository = "https://github.com/matthewjohnsobolev/atomic-clock"
+
+[project.scripts]
+atomic-clock = "atomic_clock.main:main"
+
+[tool.setuptools.dynamic]
+version = {attr = "atomic_clock.__version__"}
+
+[tool.setuptools.packages.find]
+include = ["atomic_clock*"]
+
+[tool.setuptools.package-data]
+atomic_clock = ["py.typed"]
