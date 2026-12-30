@@ -10,7 +10,12 @@ import unittest
 from unittest.mock import patch
 
 import atomic_clock
-from atomic_clock import discipline, display, ntp, tz as tzmod
+from atomic_clock import discipline, display, new_year, ntp, tz as tzmod
+
+
+def _dt_to_utc_ns(dt: datetime) -> int:
+    delta = dt.astimezone(timezone.utc) - datetime(1970, 1, 1, tzinfo=timezone.utc)
+    return (delta.days * 86_400 + delta.seconds) * 1_000_000_000 + delta.microseconds * 1_000
 
 
 def _unix_ns_to_ntp(unix_ns: int) -> tuple[int, int]:
@@ -245,6 +250,54 @@ class TestDisplay(unittest.TestCase):
         )
         for r in range(2, 7):
             self.assertEqual(len(narrow.splitlines()[r].lstrip()), 51)
+
+
+class TestNewYear(unittest.TestCase):
+    def test_phase_transitions(self) -> None:
+        self.assertEqual(new_year.new_year_phase(datetime(2026, 12, 31, 23, 54, 59)), ("normal", 0))
+        self.assertEqual(new_year.new_year_phase(datetime(2026, 12, 31, 23, 55, 0)), ("countdown", 300))
+        self.assertEqual(new_year.new_year_phase(datetime(2026, 12, 31, 23, 59, 59)), ("countdown", 1))
+        self.assertEqual(new_year.new_year_phase(datetime(2027, 1, 1, 0, 0, 0)), ("celebrate", 2027))
+        self.assertEqual(new_year.new_year_phase(datetime(2027, 1, 1, 0, 4, 59)), ("celebrate", 2027))
+        self.assertEqual(new_year.new_year_phase(datetime(2027, 1, 1, 0, 5, 0)), ("normal", 0))
+
+    def test_countdown_and_celebrate_frames(self) -> None:
+        snap = discipline.Snapshot(("ntp1.nl.net",), 1, 1, False)
+        t_cd = _dt_to_utc_ns(datetime(2026, 12, 31, 23, 55, 0, tzinfo=timezone.utc))
+        cd_frame = display.render_frame(
+            t_cd, 0, 800_000, 0.0, snap, timezone.utc, True, False, term_size=(90, 24), local_tz=timezone.utc
+        )
+        self.assertNotIn("T-", cd_frame)
+        self.assertIn(display.ORANGE, cd_frame)
+
+        # Solid filled square confetti with smooth fade-in and fade-out
+        safe = (5, 15, 10, 80)
+        bg_start = new_year.render_confetti_background(96, 26, 0.0, safe)
+        bg_mid = new_year.render_confetti_background(96, 26, 10.0, safe)
+        bg_end = new_year.render_confetti_background(96, 26, 300.0, safe)
+        self.assertEqual(sum(ch != " " for row in bg_start for ch, _ in row), 0)
+        self.assertEqual(sum(ch != " " for row in bg_end for ch, _ in row), 0)
+        mid_chars = {ch for row in bg_mid for ch, _ in row if ch != " "}
+        self.assertTrue(mid_chars and mid_chars <= {"▪", "■", "█"})
+
+        t_ny = _dt_to_utc_ns(datetime(2027, 1, 1, 0, 0, 10, 200_000, tzinfo=timezone.utc))
+        ny_frame = display.render_frame(
+            t_ny,
+            0,
+            800_000,
+            0.0,
+            snap,
+            timezone.utc,
+            False,
+            False,
+            term_size=(96, 26),
+            local_tz=timezone.utc,
+        )
+        self.assertIn("Happy New Year 2027", ny_frame)
+        self.assertLess(ny_frame.index("Happy New Year 2027"), ny_frame.index("2027-01-01"))
+        lines = ny_frame.splitlines()
+        self.assertGreaterEqual(len(lines), 21)
+        self.assertTrue(any(ch in "".join(lines[:3] + lines[-3:]) for ch in ("▪", "■", "█")))
 
 
 if __name__ == "__main__":

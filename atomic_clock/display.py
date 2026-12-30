@@ -5,6 +5,7 @@ from datetime import datetime, timezone, tzinfo
 import shutil
 
 from .discipline import OPTIONAL_SERVERS, Snapshot
+from .new_year import compose_celebration_frame, new_year_phase
 from .tz import format_tz_label, local_timezone
 
 # ANSI escape sequences
@@ -13,6 +14,8 @@ BOLD = "\033[1m"
 DIM = "\033[2m"
 GREEN = "\033[32m"
 YELLOW = "\033[33m"
+ORANGE = "\033[38;5;208m"
+AMBER = "\033[38;5;214m"
 RED = "\033[31m"
 CYAN = "\033[36m"
 WHITE = "\033[37m"
@@ -60,13 +63,31 @@ def _source_tag(snap: Snapshot) -> str:
     return f"{tag} kts" if snap.kernel_ts else tag
 
 
-def render_digits(hms: str, ms_str: str | None, use_color: bool) -> tuple[list[str], int]:
+def render_digits(
+    hms: str,
+    ms_str: str | None,
+    use_color: bool,
+    phase: str = "normal",
+) -> tuple[list[str], int]:
     """Render HH:MM:SS (and optional .mmm) into 5 rows and return (lines, visible_width)."""
     text = f"{hms}.{ms_str}" if ms_str is not None else hms
     rows: list[list[str]] = [[] for _ in range(5)]
     width = 0
     in_ms = False
     prev: str | None = None
+
+    if phase == "countdown":
+        main_color = BOLD + ORANGE
+        colon_color = DIM + ORANGE
+        ms_color = AMBER
+    elif phase == "celebrate":
+        main_color = BOLD + BRIGHT_WHITE
+        colon_color = DIM + WHITE
+        ms_color = AMBER
+    else:
+        main_color = BOLD + BRIGHT_WHITE
+        colon_color = DIM + WHITE
+        ms_color = CYAN
 
     for ch in text:
         if prev is not None:
@@ -78,7 +99,7 @@ def render_digits(hms: str, ms_str: str | None, use_color: bool) -> tuple[list[s
         width += len(glyph[0])
         if ch == ".":
             in_ms = True
-        color = (DIM + WHITE) if ch == ":" else (CYAN if in_ms else (BOLD + BRIGHT_WHITE))
+        color = colon_color if ch == ":" else (ms_color if in_ms else main_color)
         for r in range(5):
             rows[r].append(_paint(glyph[r], color, use_color))
         prev = ch
@@ -98,7 +119,7 @@ def render_frame(
     term_size: tuple[int, int] | None = None,
     local_tz: tzinfo | None = None,
 ) -> str:
-    """Render the minimal centered studio clock frame."""
+    """Render the minimal centered studio clock frame with annual New Year phases."""
     cols, rows_term = term_size if term_size is not None else shutil.get_terminal_size((80, 24))
 
     sec, ns = divmod(utc_ns, 1_000_000_000)
@@ -110,13 +131,24 @@ def render_frame(
     sec_dt = utc_dt.astimezone(sec_tz) if is_utc else utc_dt
     sec_label = "LOCAL" if is_utc else "UTC"
 
+    phase, value = new_year_phase(main_dt)
+
     hms = main_dt.strftime("%H:%M:%S")
-    big_lines, big_width = render_digits(hms, f"{ms:03d}", use_color)
+    big_lines, big_width = render_digits(hms, f"{ms:03d}", use_color, phase=phase)
     if big_width > cols - 2:
-        big_lines, big_width = render_digits(hms, None, use_color)
+        big_lines, big_width = render_digits(hms, None, use_color, phase=phase)
 
     sep = "  ·  "
-    header_plain = f"{main_dt.strftime('%Y-%m-%d')}{sep}{main_dt.strftime('%A')}{sep}{format_tz_label(main_dt, is_utc)}"
+    date_header = f"{main_dt.strftime('%Y-%m-%d')}{sep}{main_dt.strftime('%A')}{sep}{format_tz_label(main_dt, is_utc)}"
+
+    header_plain = date_header
+    header_line = _paint(date_header, DIM, use_color)
+    if phase == "countdown":
+        bar_fill_color = ORANGE
+    elif phase == "celebrate":
+        bar_fill_color = AMBER
+    else:
+        bar_fill_color = CYAN
 
     unc_ms = uncertainty_ns / 1_000_000.0
     acc_color = GREEN if unc_ms < 2.0 else (YELLOW if unc_ms < 10.0 else RED)
@@ -150,18 +182,33 @@ def render_frame(
     bar_w = min(max(20, cols - 2), max(big_width, len(footer_plain), len(header_plain)))
     filled = max(0, min(bar_w, round((ns / 1_000_000_000.0) * bar_w)))
     empty = bar_w - filled
-    bar_line = (_paint("━" * filled, CYAN, use_color) if filled else "") + (
+    bar_line = (_paint("━" * filled, bar_fill_color, use_color) if filled else "") + (
         _paint("─" * empty, DIM, use_color) if empty else ""
     )
 
-    content: list[tuple[str, int]] = [
-        (_paint(header_plain, DIM, use_color), len(header_plain)),
-        ("", 0),
-        *[(line, big_width) for line in big_lines],
-        ("", 0),
-        (bar_line, bar_w),
-        (footer_line, len(footer_plain)),
-    ]
+    content: list[tuple[str, int]] = []
+    if phase == "celebrate":
+        banner_plain = f"Happy New Year {value}"
+        content.append((_paint(banner_plain, BOLD + AMBER, use_color), len(banner_plain)))
+        content.append(("", 0))
+    content.extend(
+        [
+            (header_line, len(header_plain)),
+            ("", 0),
+            *[(line, big_width) for line in big_lines],
+            ("", 0),
+            (bar_line, bar_w),
+            (footer_line, len(footer_plain)),
+        ]
+    )
+
+    if phase == "celebrate":
+        elapsed_s = main_dt.minute * 60 + main_dt.second + ns * 1e-9
+        canvas_rows = rows_term if center_vertical else max(21, len(content) + 8)
+        lines = compose_celebration_frame(cols, canvas_rows, elapsed_s, content, use_color)
+        if center_vertical:
+            return HOME + "\n".join(line + CLEAR_LINE for line in lines) + "\n" + CLEAR_DOWN
+        return "\n".join(lines) + "\n"
 
     lines = [(" " * max(0, (cols - vis) // 2)) + txt for txt, vis in content]
     if center_vertical:

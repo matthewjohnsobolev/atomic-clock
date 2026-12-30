@@ -15,6 +15,7 @@ from .ntp import mono_ns
 from .tz import local_timezone, resolve_timezone
 
 DISPLAY_HZ = 20.0
+_SEC_NS = 1_000_000_000
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -69,7 +70,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
 
     engine.start_background()
-    period_ns = int(1_000_000_000 / DISPLAY_HZ)
+    period_ns = int(_SEC_NS / DISPLAY_HZ)
     next_tick = mono_ns()
 
     sys.stdout.write(HIDE_CURSOR + CLEAR_ALL)
